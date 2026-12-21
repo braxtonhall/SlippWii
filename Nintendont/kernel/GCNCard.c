@@ -32,6 +32,13 @@ typedef struct _GCNCard_ctx {
 	u32 BlockOffLow;        // Low address of last modification.
 	u32 BlockOffHigh;       // High address of last modification.
 	u32 CARDWriteCount;     // Write count. (TODO: Is this used anywhere?)
+
+	// SlippWii: the card's save to the SD card (GCNCard_SaveStep). It writes
+	// the whole card, so BlockOffLow/High and changed_system are not used.
+	bool dirty;		// Changed since the save in progress (or the last) began.
+	bool saving;		// A save is in progress: save_fd is NAME.tmp, open.
+	u32 save_off;		// Its next offset to write.
+	FIL save_fd;
 } GCNCard_ctx;
 #ifdef GCNCARD_ENABLE_SLOT_B
 static GCNCard_ctx memCard[2] __attribute__((aligned(32)));
@@ -296,71 +303,147 @@ bool GCNCard_CheckChanges(void)
 /**
 * Save the memory card(s).
 */
-void GCNCard_Save(void)
+/* SlippWii: the card's save to the SD card. Write then replace: the whole card is written to
+ * NAME.tmp beside it, and only a complete copy takes the card's place: the old card becomes
+ * NAME.bak, then NAME.tmp becomes the card. A save cut short (a power cut, a crash) leaves the last
+ * complete card: NAME.raw, or NAME.bak if the cut came between the two renames, which the loader
+ * puts back (RestoreMemCard, loader/source/MemCard.c). Nintendont wrote over the card in place, so
+ * a cut could leave it half old and half new.
+ *
+ * One step writes one card block: the kernel's main loop serves the disc between steps (a save in
+ * one go held up the disc reads that stream Melee's music, which stalled at the scene change after
+ * each save), and main.c takes no step during a match (the main loop also answers the game's EXI
+ * calls, the Slippi device's among them). */
+#define GCNCARD_SAVE_STEP 0x2000
+#define GCNCARD_PATH_MAX 48
+
+extern char *getMainDrivePath(const char *path);	// (common.c)
+
+/* The card's path on the main drive, for FatFS, with ".raw" replaced by ext if one is given. */
+static void GCNCard_Path(const GCNCard_ctx *ctx, const char *ext, WCHAR *out)
+{
+	char name[sizeof(ctx->filename)];
+	u32 n = strlen(ctx->filename);
+	memcpy(name, ctx->filename, n + 1);
+	if (ext && n >= 3)
+		memcpy(&name[n - 3], ext, 3);
+	const char *path = getMainDrivePath(name);
+	u32 i;
+	for (i = 0; i + 1 < GCNCARD_PATH_MAX && path[i]; i++)
+		out[i] = (u8)path[i];
+	out[i] = 0;
+}
+
+/* Give up the save in progress and remove its NAME.tmp; the card is saved again at its next
+ * change. (FatFS lock held.) */
+static void GCNCard_AbortSave(GCNCard_ctx *ctx)
+{
+	WCHAR tmp[GCNCARD_PATH_MAX];
+	f_close(&ctx->save_fd);
+	GCNCard_Path(ctx, "tmp", tmp);
+	f_unlink(tmp);
+	ctx->saving = false;
+	ctx->dirty = true;
+}
+
+/**
+ * Save one step (at most GCNCARD_SAVE_STEP bytes) of the memory cards' save.
+ * @return True if the save goes on; false if everything is saved (or the save failed).
+ */
+bool GCNCard_SaveStep(void)
 {
 	if (TRIGame)
 	{
 		// Triforce doesn't use the standard EXI CARD interface.
-		return;
+		return false;
 	}
 
 	int slot;
 	for (slot = 0; slot < ARRAY_SIZE(memCard); slot++)
 	{
 		if (!GCNCard_IsEnabled(slot))
-		{
-			// Card isn't initialized.
 			continue;
-		}
-
-		// Does this card have any unsaved changes?
 		GCNCard_ctx *const ctx = &memCard[slot];
-		if (ctx->changed_system ||
-		    ctx->BlockOffLow < ctx->BlockOffHigh)
+		if (!ctx->saving && !ctx->dirty)
+			continue;
+
+		WCHAR tmp[GCNCARD_PATH_MAX];
+		so_fs_lock();	// Slippi Online: FatFS is shared with the kernel's report and log writer
+		GCNCard_Path(ctx, "tmp", tmp);	// (getMainDrivePath's buffer is shared too)
+		if (!ctx->saving)
 		{
-//#ifdef DEBUG_EXI
-			//dbgprintf("EXI: Saving memory card in Slot %c...", (slot+'A'));
-//#endif
-			FIL fd;
-			so_fs_lock();	// Slippi Online: FatFS is shared with the kernel's report and log writer
-			int ret = f_open_main_drive(&fd, ctx->filename, FA_WRITE|FA_OPEN_EXISTING);
-			if (ret == FR_OK)
+			int ret = f_open(&ctx->save_fd, tmp, FA_WRITE|FA_CREATE_ALWAYS);
+			if (ret != FR_OK)
 			{
-				UINT wrote;
-				sync_before_read(ctx->base, ctx->size);
-
-				// Save the system area, if necessary.
-				if (ctx->changed_system)
-				{
-					f_lseek(&fd, 0);
-					f_write(&fd, ctx->base, 0xA000, &wrote);
-				}
-
-				// Save the general area, if necessary.
-				if (ctx->BlockOffLow < ctx->BlockOffHigh)
-				{
-					f_lseek(&fd, ctx->BlockOffLow);
-					f_write(&fd, &ctx->base[ctx->BlockOffLow],
-						(ctx->BlockOffHigh - ctx->BlockOffLow), &wrote);
-				}
-
-				f_close(&fd);
-//#ifdef DEBUG_EXI
-				//dbgprintf("Done!\r\n");
-//#endif
+				so_fs_unlock();
+				dbgprintf("EXI: Unable to save memory card %s: %u\r\n", ctx->filename, ret);
+				return false;	// (tried again at the next change)
 			}
-			else
-			{
-				dbgprintf("\r\nEXI: Unable to open Slot %c memory card file: %u\r\n", (slot+'A'), ret);
-			}
-			so_fs_unlock();
-
-			// Reset the low/high offsets to indicate that everything has been saved.
-			ctx->BlockOffLow = 0xFFFFFFFF;
-			ctx->BlockOffHigh = 0x00000000;
-			ctx->changed_system = false;
+			ctx->saving = true;
+			ctx->dirty = true;
 		}
+		if (ctx->dirty)
+		{
+			// A new save, or the game changed the card during this one: from the top.
+			ctx->dirty = false;
+			ctx->save_off = 0;
+			if (f_lseek(&ctx->save_fd, 0) != FR_OK)
+			{
+				GCNCard_AbortSave(ctx);
+				so_fs_unlock();
+				return false;
+			}
+		}
+
+		u32 len = ctx->size - ctx->save_off;
+		if (len > GCNCARD_SAVE_STEP)
+			len = GCNCARD_SAVE_STEP;
+		UINT wrote = 0;
+		sync_before_read(&ctx->base[ctx->save_off], len);
+		if (f_write(&ctx->save_fd, &ctx->base[ctx->save_off], len, &wrote) != FR_OK || wrote != len)
+		{
+			GCNCard_AbortSave(ctx);
+			so_fs_unlock();
+			dbgprintf("EXI: Unable to write memory card %s\r\n", ctx->filename);
+			return false;
+		}
+		ctx->save_off += len;
+		if (ctx->save_off < ctx->size)
+		{
+			so_fs_unlock();
+			return true;
+		}
+
+		// The copy is complete: it takes the card's place, and the old card is NAME.bak.
+		WCHAR raw[GCNCARD_PATH_MAX], bak[GCNCARD_PATH_MAX];
+		GCNCard_Path(ctx, NULL, raw);
+		GCNCard_Path(ctx, "bak", bak);
+		ctx->saving = false;
+		FRESULT res = f_close(&ctx->save_fd);
+		if (res == FR_OK)
+		{
+			f_unlink(bak);
+			f_rename(raw, bak);	// (no NAME.raw to rename is fine)
+			res = f_rename(tmp, raw);
+		}
+		so_fs_unlock();
+		if (res != FR_OK)
+		{
+			dbgprintf("EXI: Unable to replace memory card %s: %u\r\n", ctx->filename, res);
+			ctx->dirty = true;	// (saved again at the next change)
+		}
+		return false;
 	}
+	return false;
+}
+
+/**
+ * Save the memory cards now, whole (at exit).
+ */
+void GCNCard_Save(void)
+{
+	while (GCNCard_SaveStep())
+		;
 }
 
 /** Functions used by EXIDeviceMemoryCard(). **/
@@ -401,6 +484,7 @@ void GCNCard_Write(int slot, const void *data, u32 length)
 		return;
 	GCNCard_ctx *const ctx = &memCard[slot];
 	ctx->changed = true;
+	ctx->dirty = true;	// SlippWii: saved by GCNCard_SaveStep
 
 	// Is this update entirely within the "system area"?
 	if (ctx->BlockOff < 0xA000 && ctx->BlockOff + length < 0xA000)

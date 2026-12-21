@@ -528,12 +528,17 @@ int _main( int argc, char *argv[] )
 			else
 				udelay(200); //let the driver load data
 		}
-		else if (SaveCard == true) /* DI IRQ indicates we might read async, so dont write at the same time */
+		else if (SaveCard == true && !gameState.inGame) /* DI IRQ indicates we might read async, so dont write at the same time */
 		{
+			// SlippWii: and never during a match. The card is saved in menus, a step a
+			// pass, so the disc (Melee's music) is served between steps. While this loop
+			// writes the SD card it answers none of the game's EXI calls, so a save that
+			// fell 3 s after the scene change into a match could stall it. (gameState.inGame:
+			// from Slippi's recording codes, so VS, online, Targets and Home-Run Contest.)
 			if(TimerDiffSeconds(Now) > 2) /* after 3 second earliest */
 			{
-				GCNCard_Save();
-				SaveCard = false;
+				if (!GCNCard_SaveStep())
+					SaveCard = false;
 			}
 		}
 		else if(UseUSB && TimerDiffSeconds(USBReadTimer) > 149) /* Read random sector every 2 mins 30 secs */
