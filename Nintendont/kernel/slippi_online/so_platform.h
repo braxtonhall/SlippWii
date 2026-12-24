@@ -154,6 +154,8 @@ u32 so_disc_idle_ms(void);
 void so_disc_counters(u32 *failed, u32 *slow);
 /* The loader's Diagnostic Log switch */
 int so_diag_log_setting(void);
+/* The loader's Force Progressive */
+int so_force_progressive_setting(void);
 /* The loader's Quick Chat setting: 1 on (as without one), 2 in Direct only, 0 off */
 int so_quick_chat_setting(void);
 /* Reads up to `size` bytes of a file into `out` through `bounce` (32-byte

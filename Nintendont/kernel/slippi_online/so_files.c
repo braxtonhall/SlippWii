@@ -251,6 +251,9 @@ int so_files_init(void)
 			so_log("files: tests: Slippi's capture check as it was");
 		else if (!so_gct_fix_capture_check(gct_data, gct_len))
 			so_log("files: Slippi's capture check not found: a late rollback can freeze this game");
+		/* (with Force Progressive every picture is 480p, whatever the answer: no question) */
+		if (!so_force_progressive_setting() && !so_gct_keep_prog_question(gct_data, gct_len))
+			so_log("files: Slippi's first scene not found: Melee will not ask about progressive scan");
 		{
 			/* Slippi Dolphin's optional codes, as the loader's Slippi page has them, and its
 			 * Screen setting's (so_optional_codes). Every mode of this boot runs this codeset,
@@ -357,6 +360,29 @@ int so_gct_fix_capture_check(u8 *gct, u32 len)
 	if (!found)
 		return 0;
 	so_put_u32(gct + found + 20, 0x41800000 | (so_get_u32(gct + found + 20) & 0xFFFF));	/* blt CAPTURE_END */
+	return 1;
+}
+
+int so_gct_keep_prog_question(u8 *gct, u32 len)
+{
+	u32 at = 8, i, found = 0;
+	while (at + 8 <= len) {
+		u32 size = code_size(gct, at);
+		if (size > len - at)
+			break;
+		if (so_get_u32(gct + at) == 0xC21A45B8)
+			for (i = at + 8; i + 8 <= at + size; i += 4)
+				if (so_get_u32(gct + i) == 0x38600028 &&	/* li r3, 40: the memory card's scene */
+				    so_get_u32(gct + i + 4) == 0x987E0000) {	/* stb r3, 0(r30): the first scene */
+					if (found)
+						return 0;
+					found = i + 4;
+				}
+		at += size;
+	}
+	if (!found)
+		return 0;
+	so_put_u32(gct + found, 0x60000000);	/* nop */
 	return 1;
 }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Melee asks about progressive scan again.** With a component cable and the Wii set to 480p (or
+  **B** held as Melee starts), Melee asks at its start, as on a GameCube. Slippi's codes skipped the
+  question, so 480p needed *Force Progressive*. With that setting on, Melee doesn't ask.
+
 ## 1.8.6
 
 - **Auto Boot.** SlippWii can start your last game straight away, without the menu. Hold **B** as it

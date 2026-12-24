@@ -504,7 +504,13 @@ int so_platform_info(char *out, int size)
 		(unsigned)ncfg->MeleeCodeOptions[5], (unsigned)ncfg->MeleeCodeOptions[6], (unsigned)ncfg->MeleeCodeOptions[7],
 		/* (what the picture is, for whoever reads the log: the engine's timing goes by it. Whether the
 		 * engine has its memory is not known this early: "rollback engine ... at boot" says it later.) */
-		(ncfg->Config & NIN_CFG_FORCE_PROG) || (ncfg->VideoMode & NIN_VID_PROG) ? "480p (progressive)" : "480i or 576i");
+		(ncfg->Config & NIN_CFG_FORCE_PROG) ? "480p (Force Progressive)" :
+		(ncfg->VideoMode & NIN_VID_PROG) ? "480p if the player says yes to Melee's question, else 480i" : "480i or 576i");
+}
+
+int so_force_progressive_setting(void)
+{
+	return ConfigGetConfig(NIN_CFG_FORCE_PROG);
 }
 
 int so_diag_log_setting(void)

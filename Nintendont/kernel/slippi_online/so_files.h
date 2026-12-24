@@ -74,4 +74,14 @@ u32 so_gct_append(u8 *gct, u32 len, u32 max, const u8 *codes, u32 n);
  * that (another version of Slippi's codes). */
 int so_gct_fix_capture_check(u8 *gct, u32 len);
 
+/* Melee's progressive scan question. At its start Melee looks for a component cable
+ * (VIGetDTVStatus: VI's own register, the one libogc reads on a Wii) and, with the console set
+ * to 480p (SRAM.c has that from the Wii's settings) or B held, starts with the question's scene
+ * instead of the memory card's. Slippi's scene code, hooked just after (801A45B8, Online/Slippi
+ * Online Scene/main.asm), ends by storing the memory card's scene over that choice: nothing on a
+ * PC needs the question. This takes the store out, so Melee's choice stands. Its scene is still in
+ * Slippi's scene table (MxScn.dat), and goes on to the memory card's as ever. Returns 1 when it
+ * has done it; 0 when it finds no one store like that (another version of Slippi's codes). */
+int so_gct_keep_prog_question(u8 *gct, u32 len);
+
 #endif
