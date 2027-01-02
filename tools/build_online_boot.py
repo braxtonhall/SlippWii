@@ -114,6 +114,8 @@ XFB_WAIT_HOOK = 0x803761F8  # HSD_VICopyXFBAsync's bl HSD_VIGetXFBDrawEnable, in
 OFFLINE_POLL_HOOK = 0x801A4DA0  # the game loop, before it looks for pads (stw r0, 0(r28)): where Slippi Nintendont's PDF is
 EARLY_SOUND_HOOK = 0x80359750  # __AXOutNewFrame, before its bl __AXSyncPBs (mr r3, r30)
 EARLY_SOUND_CALLBACK = 0x803597BC  # and where it gets its callback (lwz r12, -0x4158(r13))
+LATE_MIX_AI_HOOK = 0x803598AC  # __AXOutAiCallback entry (mflr r0)
+LATE_MIX_DMA_HOOK = 0x80359818  # __AXOutNewFrame's bl AIInitDMA
 PING_DISPLAY_HOOK = 0x802F6698  # right after Slippi's in-game set-up (addi r1, r1, 0x18), which makes its HUD
 TEXT_ARGS_HOOK = 0x803A6B98  # Text_InitializeSubtext entry (mflr r0)
 CSS_DELAY_HOOK = 0x80266834  # mnCharSel_802640A0's end: the CSS built, at the start and after the name entry (lwz r0, 0x1EC(r1))
@@ -247,6 +249,9 @@ def main():
     ap.add_argument('--no-early-sound', action='store_true',
                     help="tests: an online game's sounds start in Melee's own order, 5 ms later "
                          '(without tools/ppc/early_sound.s)')
+    ap.add_argument('--no-late-mix', action='store_true',
+                    help="tests: an online game's blocks of sound are mixed when Melee mixes them, 2.5 ms sooner "
+                         '(without tools/late_mix; --rollback-trace hooks the same place, and leaves it out too)')
     args = ap.parse_args()
     args.next = args.next or slippi_version.next_release()
     args.rollback = not args.no_rollback
@@ -278,6 +283,12 @@ def main():
     if not args.no_early_sound:
         reporter += c2(EARLY_SOUND_HOOK, assemble(ROOT / 'tools/ppc/early_sound.s'))
         reporter += poke(EARLY_SOUND_CALLBACK, 0x81810008)  # lwz r12, 8(r1)
+    late_mix = args.rollback and not args.no_late_mix and not args.rollback_trace
+    if late_mix:
+        late, _ = pic_code.build(ROOT / 'tools/late_mix/late_mix.s', [ROOT / 'tools/late_mix/sound_ahead.c'],
+                                 defines=['AI_CALLBACK'])
+        online += c2(LATE_MIX_AI_HOOK, bytes(late))
+        online += c2(LATE_MIX_DMA_HOOK, assemble(ROOT / 'tools/late_mix/late_mix.s'))
     if not args.no_ping_display:
         ping_display, _ = pic_code.build(ROOT / 'tools/ping_display/glue.s', [ROOT / 'tools/ping_display/ping_display.c'])
         online += c2(PING_DISPLAY_HOOK, bytes(ping_display))
@@ -309,6 +320,7 @@ def main():
                                    (['RB_LATE_AT'] if args.late_at else []) +
                                    ([f'MEM1_RESERVE={args.mem1_reserve * 1024}u'] if args.mem1_reserve is not None else []) +
                                    (['RB_HWTEST'] if args.rollback_hwtest else []) +
+                                   (['RB_LATE_MIX'] if late_mix else []) +
                                    (['RB_DIRECT_LOG', 'RB_NO_DX'] if args.latency else []) +
                                    (['RB_VERIFY_ALL'] if args.rollback_verify_all else []),
                                    # (a test build's trace and autoplay fill the codes' region: its engine small)

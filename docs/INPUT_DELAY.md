@@ -140,6 +140,27 @@ average before (2,614 sounds), 2.5 ms with it (3,244); the DSP never behind in e
 braxtonhall's recordings sound at 1 delay frame came about 12 ms later online than offline before:
 so about 7 ms now. *[The 12 is theirs; not measured here.]* Offline is untouched.
 
+An online game's blocks are also mixed 2.5 ms later (`tools/late_mix`), so a sound starts up to 2.5 ms sooner again: each block
+goes to the output as two halves, and the DSP starts on the next at the second. It then has 2.5 ms for what had 5.
+
+- **Recorded** (braxtonhall, a CRT at 240 fps, Fox's shine, 1 delay frame, 7 ms of ping; the camera's own shift between sound and picture
+  taken out by the CRT's line whine): sound later online than offline by 4.9 ms without it (2026-12-31, 1.10.0-beta.3 with the 5 ms
+  above; 3 clips offline, 2 online) and 3.2 ms with it (2027-01-02, 1.10.0-beta.4; 2 and 2). So 1.6 ms sooner, -0.2 to 3.4 with what clips
+  differ by: it fits the code's 2.5, and is too few clips to prove it.
+- **Counted on a Wii** on 1.10.0-beta.4 (2027-01-02, 13 games, 21 to 110 ms of ping, 400,282 blocks): 93.1% mixed late, 2.7% somewhat sooner for
+  a load or save about to come (at most 1.5 ms: these still gain 1 or more), 4.2% at Melee's time for many sounds at once. At 62 ms,
+  rolling back nearly every frame: 81.0, 16.3 and 2.7%.
+- **Ended after they began to play:** 27, one in 74 s, each at most a click; none was heard. 10 were in one game at 70 ms on a poor connection. A
+  block with a load or save meanwhile (14,864) is not in the 27, as its end isn't seen in time, but its start is: 90 blocks in all began with under
+  1.5 ms left. 12 of the games have their checksums: 96,243 frames compared, 0 differ.
+- **Many sounds** (Pokeballs in Training, a test build with it on offline): of 27,874 blocks mixed late the longest mix took under 1.75 ms. 1,978 others
+  took 2.5 ms or more, all at Melee's time by the rule for many sounds.
+- **A load or save over 2.5 ms** can have a half play twice, if it began just as interrupts went off: a click, and the sound is in order after it
+  (Melee's driver in an emulator; 14% of the moments at 2.86 ms, none up to 2.48). With one opponent the longest in 80,747 was 2.86 ms, and 2 games of
+  25 had any over 2.5; that time includes the mix made before it, which does not count, so the real ones are fewer.
+- **Open: Teams and Party.** Their savestates are 310 to 390 pages, not 126: at one opponent's 9.4 us a page a load is about 2.9 to 3.7 ms, and at 3.4 a half
+  plays twice at 36% of the moments. *[Worked out, not measured: no game of four has been run with this.]*
+
 On a PC the sound depends on the audio settings: Kadano measured Dolphin's default about 50 ms
 later than a console's, and close to it with WASAPI's exclusive mode.
 

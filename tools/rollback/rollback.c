@@ -1971,6 +1971,21 @@ COLD static u32 mem1_promote(Engine *e, u32 ci)
 	return k;
 }
 
+#if defined(RB_LATE_MIX) && !defined(RB_HOST)
+#define AX_AI_CALLBACK 0x803598ACu	/* __AXOutAiCallback */
+/* Before interrupts are off for a load or save: an online game's sound that would be mixed meanwhile is mixed now
+ * (tools/late_mix/sound_ahead.c). It is in the codeset, for room here: the second word of the code that the branch at
+ * __AXOutAiCallback goes to. Interrupts off. */
+COLD __attribute__((noinline)) static void sound_ahead(void)
+{
+	u32 b = *(volatile u32 *)AX_AI_CALLBACK;
+	if (b >> 26 == 18)
+		((void (*)(void))(AX_AI_CALLBACK + (u32)((s32)(b << 6) >> 6) + 4))();
+}
+#else
+#define sound_ahead() ((void)0)
+#endif
+
 /* 0xB1: the pages written since the last capture, as frame `frame`'s */
 static void capture(Engine *e, s32 frame)
 {
@@ -1986,6 +2001,7 @@ static void capture(Engine *e, s32 frame)
 		irq_restore(msr);
 		return;
 	}
+	sound_ahead();
 	hang_mark(12, (u32)frame);
 #if defined(RB_CENSUS) && !defined(RB_HOST)
 	{	/* the pages rb_dsi saw written first since the last look: the same again now? */
@@ -2574,6 +2590,7 @@ __attribute__((noinline)) static u32 load(Engine *e, s32 frame, const u8 *blocks
 	}
 
 	/* what changed since: written since the last capture, and in the later captures */
+	sound_ahead();
 	hang_mark(10, (u32)frame);
 	lc_begin();
 	n = changed_pages(e);
